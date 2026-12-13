@@ -16,6 +16,11 @@ static _Atomic float food_buff_factor = 2.0f;
 static _Atomic int magnet_rise_enabled = 1;
 static _Atomic float magnet_rise_pp_factor = 0.5f;
 static uint64_t game_base;
+static uint64_t save_root_offset = 0x3561930;
+static uint64_t table_manager_offset = 0x35618f0;
+static uint64_t table_count_offset = 0x2b70;
+static uint64_t save_flags_offset = 0x6d82f0;
+static uint64_t crop_caller_return = 0x7a4cbc;
 static _Atomic float wait_factor = 0.5f;
 static _Atomic unsigned config_revision = 1;
 static _Atomic int save_loaded = 0;
@@ -59,12 +64,12 @@ static uint64_t read_pointer(uint64_t address) {
 enum { MAGNET_RISE = 13 };
 
 static int read_magnet_rise_flags(uint64_t save, uint8_t *flags) {
-    return save && host->mem_read(save + 0x6d82f0 + MAGNET_RISE * 8, flags, sizeof *flags) == MT_OK;
+    return save && host->mem_read(save + save_flags_offset + MAGNET_RISE * 8, flags, sizeof *flags) == MT_OK;
 }
 
 static int magnet_rise_locked(void) {
     if (atomic_load_explicit(&magnet_rise_enabled, memory_order_relaxed)) return 0;
-    uint64_t save = read_pointer(game_base + 0x3561930);
+    uint64_t save = read_pointer(game_base + save_root_offset);
     uint8_t flags;
     return read_magnet_rise_flags(save, &flags) && !(flags & 1);
 }
@@ -176,7 +181,7 @@ static int collection_drops(MtHookCtx *ctx, void *user) {
     /* The crop preparation caller caches its roll. Scale at harvest instead.
        Drops::Roll saved the caller's return address in its frame prologue. */
     uint64_t caller = read_pointer(host->reg_get(ctx, MT_REG_SP) + 8);
-    if (!caller || caller == game_base + 0x7a4cbc) return MT_CONTINUE;
+    if (!caller || caller == game_base + crop_caller_return) return MT_CONTINUE;
     uint32_t count = 0;
     uint64_t stacks = host->reg_get(ctx, 20);
     if (!stacks || host->mem_read(host->reg_get(ctx, 19), &count, sizeof count) != MT_OK ||
@@ -245,9 +250,9 @@ static uint64_t guest_lookup(uint64_t function, uint64_t object, uint64_t key) {
 static uint64_t table_rows(unsigned slot) {
     uint64_t base = host->module_base("main");
     if (!base) return 0;
-    uint64_t manager = read_pointer(base + 0x35618f0);
+    uint64_t manager = read_pointer(base + table_manager_offset);
     uint32_t count = 0;
-    if (!manager || host->mem_read(manager + 0x2b70, &count, sizeof count) != MT_OK ||
+    if (!manager || host->mem_read(manager + table_count_offset, &count, sizeof count) != MT_OK ||
         count <= slot) return 0;
     uint64_t table = read_pointer(manager + 0x10 + slot * 8);
     uint64_t vtable = read_pointer(table);
@@ -401,6 +406,13 @@ MT_EXPORT int mod_init(const MtHost *h, MtMod *mod) {
     host = h;
     self = mod;
     game_base = host->module_base("main");
+    if (host->game_version && strcmp(host->game_version, "3.0.0") == 0) {
+        save_root_offset = 0x36e3e78;
+        table_manager_offset = 0x36e3e38;
+        table_count_offset = 0x2e50;
+        save_flags_offset = 0x6f5e40;
+        crop_caller_return = 0x832154;
+    }
     settings_changed(mod, NULL, NULL);
     if (host->on_config_changed(mod, settings_changed, NULL) != MT_OK)
         return MT_ERR;
