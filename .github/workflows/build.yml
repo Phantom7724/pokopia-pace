@@ -1,0 +1,51 @@
+
+name: Build Pokopia Pace
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'mod.c'
+      - 'mod.toml'
+      - 'test_host.c'
+      - 'build.py'
+      - 'eligible_items.h'
+      - 'waits_data.h'
+      - 'vendor/**'
+      - '.github/workflows/build.yml'
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Zig
+        run: python -m pip install ziglang
+
+      - name: Build and test PKMOD
+        shell: pwsh
+        run: |
+          $zig = python -c "import ziglang, pathlib; print(pathlib.Path(ziglang.__file__).parent / 'zig.exe')"
+          if (!(Test-Path $zig)) {
+            throw "Zig executable not found: $zig"
+          }
+          python build.py --zig $zig
+
+      - name: Upload PKMOD artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pokopia-Pace-PKMOD
+          path: |
+            build/*.pkmod
+            build/SHA256.txt
+          if-no-files-found: error
